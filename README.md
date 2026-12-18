@@ -2,6 +2,8 @@
 
 Headless Nintendo 64 reference captures for port QA using the [ParaLLEl-N64](https://github.com/libretro/parallel-n64) libretro core. The runner replays one controller from cold boot and exports selected frames as PNG and stereo audio as PCM WAV.
 
+> **Using this with `n64llr`?** See [docs/N64LLR_AUTOMATION_GUIDE.md](docs/N64LLR_AUTOMATION_GUIDE.md) for repo links, quickstart steps, and a copy-paste prompt for AI agents.
+
 ## Build and run
 
 Run `build.cmd` on Windows x64 with the Visual Studio 2022 C++ tools. Place the [64-bit core](https://buildbot.libretro.com/nightly/windows/x86_64/latest/parallel_n64_libretro.dll.zip) in `cores\parallel_n64_libretro.dll` beside the executable, or pass `--core PATH`. Supply your own cartridge dump.
