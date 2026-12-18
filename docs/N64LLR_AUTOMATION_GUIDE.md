@@ -46,7 +46,7 @@ Set up and run the silent headless automation + RDP parity pipeline for n64llr o
 3. Run all tests 100% silently and headlessly (--headless, dummy audio driver, zero visible
    windows, zero speaker output) using my local ROM at <PATH_TO_ROM.z64>. Never copy ROMs,
    RAM dumps, or personal paths into any git repo.
-4. Sweep across all target levels/areas (not just opening gameplay arrival — include towns,
+4. MANDATORY FULL LEVEL SWEEP (do NOT stop after opening gameplay arrival — a run that only checks opening arrival is INCOMPLETE! Enumerate every level/area/dungeon/course via stage-select, entrance/warp table, or save fixtures, and explicitly mark any unreached area as BLOCKED with reason; not just opening gameplay arrival — include towns,
    dungeons/courses, bosses, menus, and gameplay states via saves/warps where possible). For
    each scene:
    - Measure paced FPS, frame-time p50/p99, unpaced VI/s, display-list ms/VI, and audio
