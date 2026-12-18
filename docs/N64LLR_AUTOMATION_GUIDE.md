@@ -46,12 +46,19 @@ Set up and run the silent headless automation + RDP parity pipeline for n64llr o
 3. Run all tests 100% silently and headlessly (--headless, dummy audio driver, zero visible
    windows, zero speaker output) using my local ROM at <PATH_TO_ROM.z64>. Never copy ROMs,
    RAM dumps, or personal paths into any git repo.
-4. For each target level/scene:
+4. Sweep across all target levels/areas (not just opening gameplay arrival — include towns,
+   dungeons/courses, bosses, menus, and gameplay states via saves/warps where possible). For
+   each scene:
    - Measure paced FPS, frame-time p50/p99, unpaced VI/s, display-list ms/VI, and audio
      (nonzero mix, 0 underruns, 0 lost frames, 0 clipping).
    - Export VI-bounded QASNAP01 graphics snapshots and run PR #316's strict paraLLEl-RDP
      parity check (report SSIM, RGB MAE, and packet counts).
    - Where needed, run ParallelN64Helpers for cold-boot Angrylion reference PNG + WAV checks.
 5. Output a concise REPORT.md, machine-readable summary.json, and a visually inspected
-   side-by-side diff collage PNG of all tested scenes.
+   side-by-side diff collage PNG of all tested scenes:
+   - Keep raw 640x240 VI buffers untouched for byte-exact parity hashing, but resize every
+     panel in the human-readable collage PNG to proper 4:3 aspect ratio (e.g., 640x480) so
+     frames are not vertically squished/stretched.
+   - Use plain ASCII ('x', '-') or explicit UTF-8 encoding in Pillow collage labels so
+     Windows cp1252 never renders mojibake.
 ```
