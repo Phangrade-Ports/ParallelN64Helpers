@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -30,9 +31,11 @@ except ImportError:
 PANEL_W = 640
 PANEL_H = 480  # Proper 4:3 display height for raw 640x240 N64 VI buffers
 ROW_HEADER_H = 28
+BLOCKED_ROW_H = 48  # Compact 1-line banner height (44-56 px) for BLOCKED scenes
 PAD = 12
 BG = (18, 22, 28)
 HDR_BG = (28, 34, 44)
+BLOCKED_BG = (30, 34, 42)
 TEXT_FG = (235, 240, 245)
 OK_FG = (90, 220, 130)
 WARN_FG = (240, 190, 70)
@@ -41,6 +44,23 @@ FAIL_FG = (240, 95, 95)
 
 def ascii_only(text: str) -> str:
     return text.encode("ascii", "replace").decode("ascii")
+
+
+def truncate_to_width(draw: "ImageDraw.ImageDraw", text: str, font: Any, max_w: int) -> str:
+    clean = " ".join(ascii_only(text).splitlines())
+    if draw.textlength(clean, font=font) <= max_w:
+        return clean
+    ellipsis = "..."
+    if draw.textlength(ellipsis, font=font) >= max_w:
+        return ""
+    lo, hi = 0, len(clean)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if draw.textlength(clean[:mid].rstrip() + ellipsis, font=font) <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return clean[:lo].rstrip() + ellipsis
 
 
 def sha256_file(path: Path) -> str:
@@ -76,8 +96,13 @@ def render_collage(rows: list[dict[str, Any]], out_png: Path, title: str) -> Non
     cols = 3  # NATIVE | ORACLE | DIFF
     total_w = PAD + cols * (PANEL_W + PAD)
     top_h = 56
-    row_h = ROW_HEADER_H + PANEL_H + PAD
-    total_h = top_h + len(rows) * row_h + PAD
+    panel_row_h = ROW_HEADER_H + PANEL_H + PAD
+    blocked_row_h = BLOCKED_ROW_H + PAD
+    row_heights = [
+        blocked_row_h if r.get("status") == "BLOCKED" else panel_row_h
+        for r in rows
+    ]
+    total_h = top_h + sum(row_heights) + PAD
     canvas = Image.new("RGB", (total_w, total_h), BG)
     draw = ImageDraw.Draw(canvas)
     font = ImageFont.load_default()
@@ -86,7 +111,10 @@ def render_collage(rows: list[dict[str, Any]], out_png: Path, title: str) -> Non
     draw.text((PAD, 10), ascii_only(title), fill=TEXT_FG, font=font)
     draw.text(
         (PAD, 30),
-        "Panels scaled to 4:3 (640x480) for readability; parity hashes computed on raw VI bytes.",
+        ascii_only(
+            "PASS/FAIL panels scaled to 4:3 (640x480); BLOCKED scenes shown as compact banners; "
+            "parity hashes computed on raw VI bytes."
+        ),
         fill=(170, 185, 200),
         font=font,
     )
@@ -94,7 +122,30 @@ def render_collage(rows: list[dict[str, Any]], out_png: Path, title: str) -> Non
     y = top_h
     for r in rows:
         status = r.get("status", "UNKNOWN")
-        col = OK_FG if status == "PASS" else (WARN_FG if status == "BLOCKED" else FAIL_FG)
+        if status == "BLOCKED":
+            reason = str(r.get("reason") or "no reason specified")
+            raw_label = f"[BLOCKED] {r['id']} - {r.get('name', '')} | {reason}"
+            draw.rectangle(
+                [PAD, y, total_w - PAD, y + BLOCKED_ROW_H],
+                fill=BLOCKED_BG,
+                outline=WARN_FG,
+                width=2,
+            )
+            draw.rectangle(
+                [PAD, y, PAD + 6, y + BLOCKED_ROW_H],
+                fill=WARN_FG,
+            )
+            text_x = PAD + 16
+            max_text_w = (total_w - PAD - 16) - text_x
+            banner_txt = truncate_to_width(draw, raw_label, font, max_text_w)
+            bbox = draw.textbbox((0, 0), banner_txt, font=font)
+            text_h = bbox[3] - bbox[1]
+            text_y = y + (BLOCKED_ROW_H - text_h) // 2 - bbox[1]
+            draw.text((text_x, text_y), banner_txt, fill=WARN_FG, font=font)
+            y += blocked_row_h
+            continue
+
+        col = OK_FG if status == "PASS" else FAIL_FG
         hdr = ascii_only(
             f"[{status}] {r['id']} - {r.get('name', '')} | "
             f"MAE={r.get('rgb_mae', 'n/a')} SSIM={r.get('ssim', 'n/a')} "
@@ -140,7 +191,7 @@ def render_collage(rows: list[dict[str, Any]], out_png: Path, title: str) -> Non
                 diff = diff.point(lambda v: min(255, v * 8))
                 canvas.paste(diff, (dx, py))
                 draw.text((dx + 8, py + 8), "ABS DIFF x8", fill=WARN_FG, font=font)
-        y += row_h
+        y += panel_row_h
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_png)
@@ -188,8 +239,34 @@ def run_sweep(manifest_path: Path, out_dir: Path, timeout_s: int) -> int:
 
         qa_path = sdir / f"{sid}.qa"
         replay_json = sdir / f"{sid}.replay.json"
+        state_dir = sdir / "state"
+        copied_fixture: Path | None = None
+        fixture_spec = sc["save_fixture"] if "save_fixture" in sc else manifest.get("save_fixture")
+        if fixture_spec:
+            fixture_src = Path(str(fixture_spec))
+            if not fixture_src.is_absolute():
+                fixture_src = manifest_path.parent / fixture_src
+            if not fixture_src.is_file():
+                entry["status"] = "FAIL"
+                entry["reason"] = f"save_fixture not found: {fixture_spec}"
+                failed += 1
+                results.append(entry)
+                continue
+            state_dir.mkdir(parents=True, exist_ok=True)
+            copied_fixture = state_dir / fixture_src.name
+            shutil.copy2(fixture_src, copied_fixture)
+            entry["save_fixture"] = fixture_src.name
+
+        warp_val = str(sc.get("warp", ""))
+        if warp_val:
+            entry["warp"] = warp_val
+
         cmd = [exe] + [
-            a.replace("{out_dir}", str(sdir)).replace("{qa}", str(qa_path))
+            a.replace("{out_dir}", str(sdir))
+            .replace("{qa}", str(qa_path))
+            .replace("{state_dir}", str(state_dir))
+            .replace("{save_fixture}", str(copied_fixture) if copied_fixture else "")
+            .replace("{warp}", warp_val)
             for a in sc.get("args", [])
         ]
         try:
@@ -265,7 +342,7 @@ def run_sweep(manifest_path: Path, out_dir: Path, timeout_s: int) -> int:
         f"# {game} - Full Level Sweep Report",
         "",
         f"- **Verdict:** `{'COMPLETE (PASS)' if complete else 'INCOMPLETE'}` ({passed} pass, {failed} fail, {blocked} blocked of {len(scenes)} scenes)",
-        f"- **Collage:** `collage.png` (all panels displayed at 4:3 `640x480`)",
+        f"- **Collage:** `collage.png` (PASS/FAIL panels displayed at 4:3 `640x480`; BLOCKED rows as compact banners)",
         "",
         "| Scene | Status | Wall s | RDP Packets | RGB MAE | SSIM | Notes |",
         "|---|---|---:|---:|---:|---:|---|",
